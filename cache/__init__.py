@@ -42,6 +42,13 @@ The Eudoxys cache manager allows users of Eudoxys packages to manage the data
 cache used to enhance the performance of packages that makes intensive use of
 online data sources.
 
+Cache files that are not found locally are downloaded from the Eudoxys data
+archive, a public AWS S3 bucket read anonymously
+(https://eudoxys-archive.s3.us-west-2.amazonaws.com), or, failing that,
+from the earlier WECC archive (https://github.com/eudoxys/wecc), which is
+deprecated: a file found there issues `ArchiveDeprecationWarning`. See
+`cache.cache` for details.
+
 The cache folder hierarchy is as follows
 
   - `package`: the root folder refers the package using the cache
@@ -67,5 +74,5 @@ Package information
   - License: https://github.com/eudoxys/cache/blob/main/LICENSE
 """
 
-from .cache import Cache
+from .cache import Cache, ArchiveDeprecationWarning
 from .cli import main

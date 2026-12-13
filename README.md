@@ -5,6 +5,12 @@
 
 Cache manager for Eudoxys packages
 
+Cache files that are not found locally are downloaded from the Eudoxys data
+archive, a public AWS S3 bucket read anonymously
+(https://eudoxys-archive.s3.us-west-2.amazonaws.com/index.html), or, failing
+that, from the earlier WECC archive (https://github.com/eudoxys/wecc), which
+is deprecated: a file found there issues a warning.
+
 # Documentation
 
 See https://www.eudoxys.com/cache
@@ -39,5 +45,5 @@ or
     pip install -e . pytest
     pytest
 
-One test downloads a small file from the WECC archive; skip it with
-`pytest -m "not network"`. See [`cache/_test/README.md`](cache/_test/README.md).
+Two tests download a small file from the archives (the Eudoxys data archive
+S3 bucket and the WECC archive); skip them with `pytest -m "not network"`. See [`cache/_test/README.md`](cache/_test/README.md).

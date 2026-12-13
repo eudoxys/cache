@@ -46,7 +46,7 @@ jobs:
         pylint --fail-under 0 *.py
 
     - name: Run tests
-      # tests use a temporary cache folder; one test (network marker)
-      # downloads a small file from the WECC archive
+      # tests use a temporary cache folder; two tests (network marker)
+      # download a small file from the S3 bucket and WECC archives
       run: |
         pytest --durations=10

@@ -35,15 +35,36 @@ archive. A file downloaded from an archive is stored in the cache folder of
 the requested version, i.e., at `pathname`, which is
 `CACHEDIR/package/version/path`.
 
-The default archive is the Eudoxys WECC data archive
-(https://github.com/eudoxys/wecc), which stores files as
-`wecc/{package}/{path}`, e.g., the cache entry
+The default archives are, in order:
 
-    Cache(["AZ","Apache","C.csv.gz"],package="loads")
+  1. The Eudoxys data archive, a public AWS S3 bucket built by
+     `eudoxys/archive` (https://github.com/eudoxys/archive), read
+     anonymously over HTTPS (no AWS library or credentials are needed).
+     Its object keys are `{package}/{path}`, e.g., the cache entry
 
-is found in the archive at `wecc/loads/AZ/Apache/C.csv.gz` and downloaded to
+         Cache(["AZ","Apache","C.csv.gz"],package="loads")
+
+     is found at
+     `https://eudoxys-archive.s3.us-west-2.amazonaws.com/loads/AZ/Apache/C.csv.gz`.
+     See https://eudoxys-archive.s3.us-west-2.amazonaws.com/index.html.
+
+  2. The earlier Eudoxys WECC data archive
+     (https://github.com/eudoxys/wecc), which stores files as
+     `wecc/{package}/{path}`. It is **deprecated**: it remains a fallback
+     for files the bucket does not hold yet, and for when the bucket cannot
+     be read anonymously, but each file found there issues an
+     `ArchiveDeprecationWarning` (a `FutureWarning`, shown by default). It
+     will be removed from `ARCHIVES` once the bucket holds all its files.
+
+Either way, the file is downloaded to
 `CACHEDIR/loads/0/AZ/Apache/C.csv.gz`. The same archive file is used for
 `version=2`, and is then stored in `CACHEDIR/loads/2/AZ/Apache/C.csv.gz`.
+County names have spaces replaced by underscores both in the cache folder
+and in the archives.
+
+An archive that answers with an error (e.g., `403 Forbidden` when the
+bucket does not allow anonymous reads, or `404 Not Found` when it does not
+hold the file) or cannot be reached is skipped, and the next one is tried.
 
 If the file exists in an archive, `exists()` returns `True` without
 downloading it, and `open()` downloads it into the cache folder (at
@@ -66,8 +87,12 @@ Caveats
     older cache `version` gets the latest archived file stored under that
     older version's folder. Packages should request the current version.
 
-  - Network errors are treated as "not in this archive" and logged at DEBUG,
-    so the cache works offline.
+  - Network and HTTP errors are treated as "not in this archive" and logged
+    at DEBUG, so the cache works offline and falls back to the next archive
+    when one refuses anonymous reads.
+
+  - The WECC archive covers only the western states; files for other
+    states are found only in the S3 bucket.
 """
 
 import os
@@ -88,14 +113,34 @@ PACKAGE = "cache"
 VERSION = 0
 """Default cache schema version (root of package cache file tree)"""
 
+ARCHIVE_BUCKET_URL = "https://eudoxys-archive.s3.us-west-2.amazonaws.com"
+"""URL of the Eudoxys data archive S3 bucket (bucket `eudoxys-archive` in
+region `us-west-2`), read anonymously"""
+
+WECC_ARCHIVE = "https://raw.githubusercontent.com/eudoxys/wecc/main/wecc/{package}/{path}"
+"""URL template of the deprecated Eudoxys WECC archive on GitHub"""
+
 ARCHIVES = [
-    "https://raw.githubusercontent.com/eudoxys/wecc/main/wecc/{package}/{path}",
+    ARCHIVE_BUCKET_URL + "/{package}/{path}",
+    WECC_ARCHIVE,
     ]
 """List of cache archive URL templates, scanned in order when a cache file
 does not exist locally (see Archives above). The fields `{package}` and
 `{path}` are filled from the cache entry. Archives are searched without the
 cache version because they always hold the latest version of each file.
 """
+
+DEPRECATED_ARCHIVES = [
+    WECC_ARCHIVE,
+    ]
+"""List of deprecated archive URL templates: when a cache file is found in
+one of them, `ArchiveDeprecationWarning` is issued. They are still searched
+as long as they are listed in `ARCHIVES`."""
+
+class ArchiveDeprecationWarning(FutureWarning):
+    """Warning issued when a cache file is found in a deprecated archive
+    (see `DEPRECATED_ARCHIVES`). It is a `FutureWarning`, so Python shows it
+    by default."""
 
 ARCHIVE_TIMEOUT = 10
 """Timeout in seconds for each archive request"""
@@ -278,7 +323,7 @@ class Cache:
             return
         path = "/".join(urllib.parse.quote(x) for x in self.path)
         for archive in ARCHIVES:
-            yield archive.format(
+            yield archive, archive.format(
                 package=urllib.parse.quote(self.package),
                 path=path,
                 )
@@ -293,12 +338,18 @@ class Cache:
         """
         if self.archive is not None:
             return self.archive
-        for url in self._urls():
+        for archive, url in self._urls():
             try:
                 request = urllib.request.Request(url,method="HEAD")
                 with urllib.request.urlopen(request,timeout=ARCHIVE_TIMEOUT):
                     pass
                 _logger.debug(f"found {url=}")
+                if archive in DEPRECATED_ARCHIVES:
+                    warnings.warn(f"{url} was found in a deprecated archive; "
+                        "the file is not yet in the Eudoxys data archive "
+                        f"({ARCHIVE_BUCKET_URL})",
+                        ArchiveDeprecationWarning,
+                        stacklevel=3)
                 self.archive = url
                 return url
             except (urllib.error.URLError,OSError,ValueError) as err:
