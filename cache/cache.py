@@ -35,15 +35,33 @@ archive. A file downloaded from an archive is stored in the cache folder of
 the requested version, i.e., at `pathname`, which is
 `CACHEDIR/package/version/path`.
 
-The default archive is the Eudoxys WECC data archive
-(https://github.com/eudoxys/wecc), which stores files as
-`wecc/{package}/{path}`, e.g., the cache entry
+The default archives are, in order:
 
-    Cache(["AZ","Apache","C.csv.gz"],package="loads")
+  1. The Eudoxys data archive, a public AWS S3 bucket built by
+     `eudoxys/archive` (https://github.com/eudoxys/archive), read
+     anonymously over HTTPS (no AWS library or credentials are needed).
+     Its object keys are `{package}/{path}`, e.g., the cache entry
 
-is found in the archive at `wecc/loads/AZ/Apache/C.csv.gz` and downloaded to
+         Cache(["AZ","Apache","C.csv.gz"],package="loads")
+
+     is found at
+     `https://eudoxys-archive.s3.us-west-2.amazonaws.com/loads/AZ/Apache/C.csv.gz`.
+     See https://eudoxys-archive.s3.us-west-2.amazonaws.com/index.html.
+
+  2. The earlier Eudoxys WECC data archive
+     (https://github.com/eudoxys/wecc), which stores files as
+     `wecc/{package}/{path}`. It is a fallback for files the bucket does
+     not hold yet, and for when the bucket cannot be read anonymously.
+
+Either way, the file is downloaded to
 `CACHEDIR/loads/0/AZ/Apache/C.csv.gz`. The same archive file is used for
 `version=2`, and is then stored in `CACHEDIR/loads/2/AZ/Apache/C.csv.gz`.
+County names have spaces replaced by underscores both in the cache folder
+and in the archives.
+
+An archive that answers with an error (e.g., `403 Forbidden` when the
+bucket does not allow anonymous reads, or `404 Not Found` when it does not
+hold the file) or cannot be reached is skipped, and the next one is tried.
 
 If the file exists in an archive, `exists()` returns `True` without
 downloading it, and `open()` downloads it into the cache folder (at
@@ -66,8 +84,12 @@ Caveats
     older cache `version` gets the latest archived file stored under that
     older version's folder. Packages should request the current version.
 
-  - Network errors are treated as "not in this archive" and logged at DEBUG,
-    so the cache works offline.
+  - Network and HTTP errors are treated as "not in this archive" and logged
+    at DEBUG, so the cache works offline and falls back to the next archive
+    when one refuses anonymous reads.
+
+  - The WECC archive covers only the western states; files for other
+    states are found only in the S3 bucket.
 """
 
 import os
@@ -88,7 +110,12 @@ PACKAGE = "cache"
 VERSION = 0
 """Default cache schema version (root of package cache file tree)"""
 
+ARCHIVE_BUCKET_URL = "https://eudoxys-archive.s3.us-west-2.amazonaws.com"
+"""URL of the Eudoxys data archive S3 bucket (bucket `eudoxys-archive` in
+region `us-west-2`), read anonymously"""
+
 ARCHIVES = [
+    ARCHIVE_BUCKET_URL + "/{package}/{path}",
     "https://raw.githubusercontent.com/eudoxys/wecc/main/wecc/{package}/{path}",
     ]
 """List of cache archive URL templates, scanned in order when a cache file

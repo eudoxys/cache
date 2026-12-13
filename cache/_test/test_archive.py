@@ -5,6 +5,8 @@
 import os
 import gzip
 import pathlib
+import threading
+import http.server
 
 import pytest
 
@@ -22,10 +24,63 @@ def archive(tmp_path,monkeypatch):
     yield root
     Cache.cachedir(olddir)
 
-def test_default_archive():
-    """The WECC archive is the only default archive"""
-    assert len(cachemod.ARCHIVES) == 1
-    assert "eudoxys/wecc" in cachemod.ARCHIVES[0]
+@pytest.fixture
+def forbidden():
+    """Local HTTP server that answers every request with 403 Forbidden, as S3
+    does for a bucket that does not allow anonymous reads"""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        """Answer 403 to everything"""
+        def do_HEAD(self): # pylint: disable=invalid-name
+            """HEAD request"""
+            self.send_response(403)
+            self.end_headers()
+        do_GET = do_HEAD
+        def log_message(self,*args): # pylint: disable=arguments-differ
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    thread = threading.Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+def test_default_archives():
+    """The S3 bucket is the first default archive and the WECC archive the second"""
+    assert len(cachemod.ARCHIVES) == 2
+    assert cachemod.ARCHIVES[0] == cachemod.ARCHIVE_BUCKET_URL + "/{package}/{path}"
+    assert cachemod.ARCHIVE_BUCKET_URL == "https://eudoxys-archive.s3.us-west-2.amazonaws.com"
+    assert "eudoxys/wecc" in cachemod.ARCHIVES[1]
+
+def test_default_archive_urls(tmp_path):
+    """Default archive URLs use the cache path with underscores for spaces"""
+    olddir = Cache.cachedir(str(tmp_path))
+    try:
+        cache = Cache(["NY","St. Lawrence","W_2020.csv.gz"],package="weather")
+    finally:
+        Cache.cachedir(olddir)
+    urls = list(cache._urls()) # pylint: disable=protected-access
+    assert urls[0] == ("https://eudoxys-archive.s3.us-west-2.amazonaws.com"
+        "/weather/NY/St._Lawrence/W_2020.csv.gz")
+    assert urls[1].endswith("/wecc/weather/NY/St._Lawrence/W_2020.csv.gz")
+
+def test_forbidden_archive_skipped(archive,forbidden,monkeypatch):
+    """An archive that refuses anonymous reads (403) falls back to the next"""
+    monkeypatch.setattr(cachemod,"ARCHIVES",[
+        forbidden + "/{package}/{path}",
+        archive.as_uri() + "/{package}/{path}",
+        ])
+    cache = Cache(["ST","County Name","data.csv"],package="pkg")
+    assert cache.exists()
+    assert cache.archive.startswith(archive.as_uri())
+    with cache.open() as fh:
+        assert fh.read() == "a,b\n1,2\n"
+
+def test_forbidden_only(archive,forbidden,monkeypatch):
+    """A file only in an archive that refuses reads is not found"""
+    monkeypatch.setattr(cachemod,"ARCHIVES",[forbidden + "/{package}/{path}"])
+    cache = Cache(["ST","County Name","data.csv"],package="pkg")
+    assert not cache.exists()
+    assert not cache.download()
 
 def test_exists_in_archive(archive):
     """exists() is True for an archived file and does not download it"""
@@ -121,17 +176,34 @@ def test_no_package(archive):
     assert not Cache(["pkg","ST","County Name","data.csv"],package=None).exists()
 
 @pytest.mark.network
-def test_wecc_archive(tmp_path):
-    """A file in the WECC archive is found and downloaded"""
+def test_bucket_archive(tmp_path):
+    """A file in the S3 bucket is found there first and downloaded"""
+    olddir = Cache.cachedir(str(tmp_path))
+    try:
+        cache = Cache(["AZ","Apache","W_2018.csv.gz"],package="weather",version=7)
+        assert cache.exists()
+        assert cache.archive == (cachemod.ARCHIVE_BUCKET_URL
+            + "/weather/AZ/Apache/W_2018.csv.gz")
+        assert cache.download()
+        assert os.path.exists(os.path.join(str(tmp_path),
+            "weather","7","AZ","Apache","W_2018.csv.gz"))
+        with open(cache.pathname,"rb") as fh:
+            assert fh.read(2) == b"\x1f\x8b" # gzip magic number
+        assert not Cache(["AZ","Apache","nonexistent.csv"],package="weather").exists()
+    finally:
+        Cache.cachedir(olddir)
+
+@pytest.mark.network
+def test_wecc_archive(tmp_path,monkeypatch):
+    """A file in the WECC archive (the fallback) is found and downloaded"""
+    monkeypatch.setattr(cachemod,"ARCHIVES",cachemod.ARCHIVES[1:])
     olddir = Cache.cachedir(str(tmp_path))
     try:
         cache = Cache(["AZ","Apache","W_2018.csv.gz"],package="weather",version=7)
         assert cache.exists()
         assert cache.archive.endswith("/wecc/weather/AZ/Apache/W_2018.csv.gz")
         assert cache.download()
-        assert os.path.exists(os.path.join(str(tmp_path),"weather","7","AZ","Apache","W_2018.csv.gz"))
         with open(cache.pathname,"rb") as fh:
             assert fh.read(2) == b"\x1f\x8b" # gzip magic number
-        assert not Cache(["AZ","Apache","nonexistent.csv"],package="weather").exists()
     finally:
         Cache.cachedir(olddir)

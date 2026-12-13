@@ -43,5 +43,5 @@ cache = "cache.cli:main"
 [tool.pytest.ini_options]
 testpaths = ["cache/_test"]
 markers = [
-    "network: tests that download from the WECC archive",
+    "network: tests that download from the S3 bucket and WECC archives",
     ]
