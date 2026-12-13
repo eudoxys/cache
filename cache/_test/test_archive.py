@@ -6,6 +6,7 @@ import os
 import gzip
 import pathlib
 import threading
+import warnings
 import http.server
 
 import pytest
@@ -50,6 +51,8 @@ def test_default_archives():
     assert cachemod.ARCHIVES[0] == cachemod.ARCHIVE_BUCKET_URL + "/{package}/{path}"
     assert cachemod.ARCHIVE_BUCKET_URL == "https://eudoxys-archive.s3.us-west-2.amazonaws.com"
     assert "eudoxys/wecc" in cachemod.ARCHIVES[1]
+    assert cachemod.ARCHIVES[1] == cachemod.WECC_ARCHIVE
+    assert cachemod.DEPRECATED_ARCHIVES == [cachemod.WECC_ARCHIVE]
 
 def test_default_archive_urls(tmp_path):
     """Default archive URLs use the cache path with underscores for spaces"""
@@ -58,7 +61,7 @@ def test_default_archive_urls(tmp_path):
         cache = Cache(["NY","St. Lawrence","W_2020.csv.gz"],package="weather")
     finally:
         Cache.cachedir(olddir)
-    urls = list(cache._urls()) # pylint: disable=protected-access
+    urls = [url for _,url in cache._urls()] # pylint: disable=protected-access
     assert urls[0] == ("https://eudoxys-archive.s3.us-west-2.amazonaws.com"
         "/weather/NY/St._Lawrence/W_2020.csv.gz")
     assert urls[1].endswith("/wecc/weather/NY/St._Lawrence/W_2020.csv.gz")
@@ -74,6 +77,28 @@ def test_forbidden_archive_skipped(archive,forbidden,monkeypatch):
     assert cache.archive.startswith(archive.as_uri())
     with cache.open() as fh:
         assert fh.read() == "a,b\n1,2\n"
+
+def test_deprecated_archive_warns(archive,tmp_path,monkeypatch):
+    """A file found in a deprecated archive issues ArchiveDeprecationWarning"""
+    template = archive.as_uri() + "/{package}/{path}"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr(cachemod,"ARCHIVES",[empty.as_uri() + "/{package}/{path}",template])
+    monkeypatch.setattr(cachemod,"DEPRECATED_ARCHIVES",[template])
+    cache = Cache(["ST","County Name","data.csv"],package="pkg")
+    with pytest.warns(cachemod.ArchiveDeprecationWarning,match="deprecated archive"):
+        assert cache.exists()
+    assert issubclass(cachemod.ArchiveDeprecationWarning,FutureWarning)
+
+def test_current_archive_does_not_warn(archive,monkeypatch):
+    """A file found in an archive that is not deprecated issues no warning"""
+    monkeypatch.setattr(cachemod,"DEPRECATED_ARCHIVES",[cachemod.WECC_ARCHIVE])
+    cache = Cache(["ST","County Name","data.csv"],package="pkg")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert cache.exists()
+        with cache.open() as fh:
+            assert fh.read() == "a,b\n1,2\n"
 
 def test_forbidden_only(archive,forbidden,monkeypatch):
     """A file only in an archive that refuses reads is not found"""
@@ -195,12 +220,14 @@ def test_bucket_archive(tmp_path):
 
 @pytest.mark.network
 def test_wecc_archive(tmp_path,monkeypatch):
-    """A file in the WECC archive (the fallback) is found and downloaded"""
+    """A file in the WECC archive (the deprecated fallback) is found, with a
+    warning, and downloaded"""
     monkeypatch.setattr(cachemod,"ARCHIVES",cachemod.ARCHIVES[1:])
     olddir = Cache.cachedir(str(tmp_path))
     try:
         cache = Cache(["AZ","Apache","W_2018.csv.gz"],package="weather",version=7)
-        assert cache.exists()
+        with pytest.warns(cachemod.ArchiveDeprecationWarning):
+            assert cache.exists()
         assert cache.archive.endswith("/wecc/weather/AZ/Apache/W_2018.csv.gz")
         assert cache.download()
         with open(cache.pathname,"rb") as fh:

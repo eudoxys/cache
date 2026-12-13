@@ -8,7 +8,8 @@ Cache manager for Eudoxys packages
 Cache files that are not found locally are downloaded from the Eudoxys data
 archive, a public AWS S3 bucket read anonymously
 (https://eudoxys-archive.s3.us-west-2.amazonaws.com/index.html), or, failing
-that, from the earlier WECC archive (https://github.com/eudoxys/wecc).
+that, from the earlier WECC archive (https://github.com/eudoxys/wecc), which
+is deprecated: a file found there issues a warning.
 
 # Documentation
 

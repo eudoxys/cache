@@ -45,7 +45,8 @@ online data sources.
 Cache files that are not found locally are downloaded from the Eudoxys data
 archive, a public AWS S3 bucket read anonymously
 (https://eudoxys-archive.s3.us-west-2.amazonaws.com), or, failing that,
-from the earlier WECC archive (https://github.com/eudoxys/wecc). See
+from the earlier WECC archive (https://github.com/eudoxys/wecc), which is
+deprecated: a file found there issues `ArchiveDeprecationWarning`. See
 `cache.cache` for details.
 
 The cache folder hierarchy is as follows
@@ -73,5 +74,5 @@ Package information
   - License: https://github.com/eudoxys/cache/blob/main/LICENSE
 """
 
-from .cache import Cache
+from .cache import Cache, ArchiveDeprecationWarning
 from .cli import main

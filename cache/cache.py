@@ -50,8 +50,11 @@ The default archives are, in order:
 
   2. The earlier Eudoxys WECC data archive
      (https://github.com/eudoxys/wecc), which stores files as
-     `wecc/{package}/{path}`. It is a fallback for files the bucket does
-     not hold yet, and for when the bucket cannot be read anonymously.
+     `wecc/{package}/{path}`. It is **deprecated**: it remains a fallback
+     for files the bucket does not hold yet, and for when the bucket cannot
+     be read anonymously, but each file found there issues an
+     `ArchiveDeprecationWarning` (a `FutureWarning`, shown by default). It
+     will be removed from `ARCHIVES` once the bucket holds all its files.
 
 Either way, the file is downloaded to
 `CACHEDIR/loads/0/AZ/Apache/C.csv.gz`. The same archive file is used for
@@ -114,15 +117,30 @@ ARCHIVE_BUCKET_URL = "https://eudoxys-archive.s3.us-west-2.amazonaws.com"
 """URL of the Eudoxys data archive S3 bucket (bucket `eudoxys-archive` in
 region `us-west-2`), read anonymously"""
 
+WECC_ARCHIVE = "https://raw.githubusercontent.com/eudoxys/wecc/main/wecc/{package}/{path}"
+"""URL template of the deprecated Eudoxys WECC archive on GitHub"""
+
 ARCHIVES = [
     ARCHIVE_BUCKET_URL + "/{package}/{path}",
-    "https://raw.githubusercontent.com/eudoxys/wecc/main/wecc/{package}/{path}",
+    WECC_ARCHIVE,
     ]
 """List of cache archive URL templates, scanned in order when a cache file
 does not exist locally (see Archives above). The fields `{package}` and
 `{path}` are filled from the cache entry. Archives are searched without the
 cache version because they always hold the latest version of each file.
 """
+
+DEPRECATED_ARCHIVES = [
+    WECC_ARCHIVE,
+    ]
+"""List of deprecated archive URL templates: when a cache file is found in
+one of them, `ArchiveDeprecationWarning` is issued. They are still searched
+as long as they are listed in `ARCHIVES`."""
+
+class ArchiveDeprecationWarning(FutureWarning):
+    """Warning issued when a cache file is found in a deprecated archive
+    (see `DEPRECATED_ARCHIVES`). It is a `FutureWarning`, so Python shows it
+    by default."""
 
 ARCHIVE_TIMEOUT = 10
 """Timeout in seconds for each archive request"""
@@ -305,7 +323,7 @@ class Cache:
             return
         path = "/".join(urllib.parse.quote(x) for x in self.path)
         for archive in ARCHIVES:
-            yield archive.format(
+            yield archive, archive.format(
                 package=urllib.parse.quote(self.package),
                 path=path,
                 )
@@ -320,12 +338,18 @@ class Cache:
         """
         if self.archive is not None:
             return self.archive
-        for url in self._urls():
+        for archive, url in self._urls():
             try:
                 request = urllib.request.Request(url,method="HEAD")
                 with urllib.request.urlopen(request,timeout=ARCHIVE_TIMEOUT):
                     pass
                 _logger.debug(f"found {url=}")
+                if archive in DEPRECATED_ARCHIVES:
+                    warnings.warn(f"{url} was found in a deprecated archive; "
+                        "the file is not yet in the Eudoxys data archive "
+                        f"({ARCHIVE_BUCKET_URL})",
+                        ArchiveDeprecationWarning,
+                        stacklevel=3)
                 self.archive = url
                 return url
             except (urllib.error.URLError,OSError,ValueError) as err:
