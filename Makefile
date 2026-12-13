@@ -16,7 +16,7 @@ docs: $(VENV)/python
 	$(VENV)/pdoc $(PACKAGE)/__init__.py -o $@ --logo $(LOGO) --math --mermaid --logo-link $(LINK)
 
 test: $(VENV)/python
-	$(VENV)/pip install -e . pytest
-	$(VENV)/pytest
+	$(VENV)/pip install -e . pytest pytest-cov
+	$(VENV)/pytest --cov
 
 .PHONY: docs test
